@@ -28,7 +28,6 @@
             --gb-ink: #111611;
             --gb-muted: #434d3e;
             --gb-hp: #2d7a3e;
-            --gb-warn: #7c4d00;
         }
 
         body {
@@ -109,35 +108,559 @@
             place-content: center;
             flex-shrink: 0;
         }
-        input[type="checkbox"]:checked {
-            background-color: var(--gb-ink);
-        }
+        input[type="checkbox"]:checked { background-color: var(--gb-ink); }
         input[type="checkbox"]:checked::before {
             content: "";
             width: 8px;
             height: 8px;
             background-color: var(--gb-panel);
         }
+
+        #boot-error {
+            display: none;
+            max-width: 28rem;
+            margin: 1.5rem auto;
+            padding: 1rem;
+            white-space: pre-wrap;
+            word-break: break-word;
+            font-size: 12px;
+        }
     </style>
+    <script>
+        (function () {
+            function showBootError(msg) {
+                var el = document.getElementById('boot-error');
+                if (!el) return;
+                el.style.display = 'block';
+                el.textContent = 'BOOT ERROR:\n' + msg;
+            }
+            window.addEventListener('error', function (e) {
+                showBootError((e.message || 'Script error') + (e.filename ? '\n' + e.filename + ':' + e.lineno : ''));
+            });
+            window.addEventListener('unhandledrejection', function (e) {
+                showBootError(String(e.reason || 'Unhandled promise rejection'));
+            });
+            window.addEventListener('DOMContentLoaded', function () {
+                setTimeout(function () {
+                    var root = document.getElementById('root');
+                    if (root && root.childNodes.length === 0) {
+                        var missing = [];
+                        if (!window.React) missing.push('React');
+                        if (!window.ReactDOM) missing.push('ReactDOM');
+                        if (!window.Babel) missing.push('Babel');
+                        showBootError(
+                            missing.length
+                                ? 'Failed to load: ' + missing.join(', ') + ' (check network/ad-blocker/cache).'
+                                : 'App did not mount. Open DevTools Console for details.'
+                        );
+                    }
+                }, 2500);
+            });
+        })();
+    </script>
 </head>
 <body>
+    <div id="boot-error" class="gb-box"></div>
     <div id="root"></div>
 
     <script type="text/babel">
         const { useState, useEffect, useRef } = React;
 
         const DAY_KEYS = ['Upper', 'Lower', 'Full'];
-        const DAY_LABELS = {
-            Upper: 'Upper Body',
-            Lower: 'Lower Body',
-            Full: 'Full Body'
-        };
-        const DAY_SHORT = {
-            Upper: 'Mon',
-            Lower: 'Wed',
-            Full: 'Fri'
-        };
+        const DAY_LABELS = { Upper: 'Upper Body', Lower: 'Lower Body', Full: 'Full Body' };
+        const DAY_SHORT = { Upper: 'Mon', Lower: 'Wed', Full: 'Fri' };
         const MUSCLE_GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs'];
 
+        const safeStorageGet = (key, fallback) => {
+            try {
+                const raw = localStorage.getItem(key);
+                return raw ? JSON.parse(raw) : fallback;
+            } catch (e) {
+                return fallback;
+            }
+        };
+
+        const safeStorageSet = (key, val) => {
+            try {
+                localStorage.setItem(key, JSON.stringify(val));
+            } catch (e) {}
+        };
+
         const DEFAULT_LIBRARY = {
-            bench_press: { id: 'bench_press', name: 'Barbell
+            bench_press: { id: 'bench_press', name: 'Barbell Bench Press', muscle: 'Chest', weight: 95, sets: 3, minReps: 5, maxReps: 5, increment: 5, type: 'linear', rest: 180, legacyNames: ['Barbell Bench Press'] },
+            incline_db_press: { id: 'incline_db_press', name: 'Incline DB Press (30°)', muscle: 'Chest', weight: 35, sets: 3, minReps: 8, maxReps: 12, increment: 5, type: 'double', rest: 90, legacyNames: ['Incline DB Press', 'Incline DB Press (30°)'] },
+            machine_pec_flys: { id: 'machine_pec_flys', name: 'Machine Pec Flys', muscle: 'Chest', weight: 70, sets: 3, minReps: 10, maxReps: 15, increment: 5, type: 'double', rest: 60, legacyNames: ['Machine Pec Flys'] },
+            deadlift: { id: 'deadlift', name: 'Barbell Deadlift', muscle: 'Back', weight: 135, sets: 3, minReps: 5, maxReps: 5, increment: 10, type: 'linear', rest: 180, legacyNames: ['Barbell Deadlift'] },
+            cable_row: { id: 'cable_row', name: 'Seated Cable Row', muscle: 'Back', weight: 75, sets: 3, minReps: 8, maxReps: 12, increment: 5, type: 'double', rest: 90, legacyNames: ['Seated Cable Row'] },
+            assisted_pullups: { id: 'assisted_pullups', name: 'Assisted Pull-Ups', muscle: 'Back', weight: 130, sets: 3, minReps: 6, maxReps: 10, increment: 5, type: 'reverse', rest: 90, legacyNames: ['Assisted Pull-Ups'] },
+            db_shoulder_press: { id: 'db_shoulder_press', name: 'Seated DB Shoulder Press', muscle: 'Shoulders', weight: 25, sets: 3, minReps: 8, maxReps: 12, increment: 5, type: 'double', rest: 90, legacyNames: ['Seated DB Shoulder Press'] },
+            reverse_pec_deck: { id: 'reverse_pec_deck', name: 'Reverse Pec Deck', muscle: 'Shoulders', weight: 25, sets: 3, minReps: 12, maxReps: 15, increment: 5, type: 'double', rest: 60, legacyNames: ['Reverse Pec Deck'] },
+            db_lateral_raises: { id: 'db_lateral_raises', name: 'DB Lateral Raises', muscle: 'Shoulders', weight: 10, sets: 3, minReps: 12, maxReps: 15, increment: 5, type: 'double', rest: 60, legacyNames: ['Dumbbell Lateral Raises', 'DB Lateral Raises'] },
+            ez_bar_curls: { id: 'ez_bar_curls', name: 'Seated EZ-Bar Curls', muscle: 'Biceps', weight: 30, sets: 4, minReps: 10, maxReps: 15, increment: 5, type: 'double', rest: 60, legacyNames: ['Seated EZ-Bar Curls'] },
+            db_hammer_curls: { id: 'db_hammer_curls', name: 'DB Hammer Curls', muscle: 'Biceps', weight: 20, sets: 4, minReps: 10, maxReps: 12, increment: 5, type: 'double', rest: 60, legacyNames: ['DB Hammer Curls'] },
+            assisted_dips: { id: 'assisted_dips', name: 'Assisted Tricep Dips', muscle: 'Triceps', weight: 110, sets: 3, minReps: 8, maxReps: 12, increment: 5, type: 'reverse', rest: 90, legacyNames: ['Assisted Tricep Dips'] },
+            vbar_pushdowns: { id: 'vbar_pushdowns', name: 'V-Bar Tricep Pushdowns', muscle: 'Triceps', weight: 30, sets: 3, minReps: 10, maxReps: 15, increment: 5, type: 'double', rest: 60, legacyNames: ['V-Bar Tricep Pushdowns', 'Tricep Rope Pushdowns'] },
+            hack_squat: { id: 'hack_squat', name: 'Machine Hack Squat', muscle: 'Legs', weight: 135, sets: 3, minReps: 6, maxReps: 8, increment: 10, type: 'linear', rest: 180, legacyNames: ['Machine Hack Squat'] },
+            leg_press: { id: 'leg_press', name: '45° Leg Press', muscle: 'Legs', weight: 180, sets: 3, minReps: 8, maxReps: 12, increment: 10, type: 'double', rest: 120, legacyNames: ['45° Leg Press'] },
+            leg_press_calves: { id: 'leg_press_calves', name: 'Leg Press Calf Raises', muscle: 'Legs', weight: 135, sets: 3, minReps: 12, maxReps: 15, increment: 10, type: 'double', rest: 120, legacyNames: ['Leg Press Calf Raises', 'Standing Calf Raises'] },
+            back_extensions: { id: 'back_extensions', name: '45° Back Extensions', muscle: 'Legs', weight: 0, sets: 4, minReps: 10, maxReps: 12, increment: 5, type: 'double', rest: 90, legacyNames: ['45° Back Extensions'] },
+            seated_leg_curl: { id: 'seated_leg_curl', name: 'Seated Leg Curl', muscle: 'Legs', weight: 75, sets: 4, minReps: 10, maxReps: 15, increment: 5, type: 'double', rest: 60, legacyNames: ['Seated Leg Curl'] },
+            leg_extensions: { id: 'leg_extensions', name: 'Leg Extensions', muscle: 'Legs', weight: 70, sets: 3, minReps: 12, maxReps: 15, increment: 5, type: 'double', rest: 60, legacyNames: ['Leg Extensions'] }
+        };
+
+        const DAY_WORKOUTS = {
+            Upper: [
+                { id: 'bench_press', label: '1' },
+                { id: 'cable_row', label: '2' },
+                { id: 'db_shoulder_press', label: '3' },
+                { id: 'assisted_pullups', label: '4' },
+                { id: 'assisted_dips', label: '5' },
+                { id: 'reverse_pec_deck', label: '6' },
+                { id: 'db_lateral_raises', label: '7' },
+                { id: 'ez_bar_curls', label: '8' }
+            ],
+            Lower: [
+                { id: 'hack_squat', label: '1' },
+                { superset: true, rest: 120, items: [{ id: 'leg_press', label: '2A' }, { id: 'leg_press_calves', label: '2B' }] },
+                { id: 'back_extensions', label: '3' },
+                { id: 'seated_leg_curl', label: '4' }
+            ],
+            Full: [
+                { id: 'deadlift', label: '1' },
+                { id: 'incline_db_press', label: '2' },
+                { id: 'assisted_pullups', label: '3' },
+                { id: 'leg_extensions', label: '4' },
+                { id: 'machine_pec_flys', label: '5' },
+                { id: 'vbar_pushdowns', label: '6' },
+                { id: 'db_hammer_curls', label: '7' }
+            ]
+        };
+
+        const getDayExerciseIds = (day) => {
+            const ids = [];
+            (DAY_WORKOUTS[day] || []).forEach(slot => slot.superset ? slot.items.forEach(i => ids.push(i.id)) : ids.push(slot.id));
+            return ids;
+        };
+
+        const getDaysForExercise = (exId) => DAY_KEYS.filter(d => getDayExerciseIds(d).includes(exId)).map(d => DAY_SHORT[d]);
+
+        const buildInitialLibrary = () => {
+            const base = JSON.parse(JSON.stringify(DEFAULT_LIBRARY));
+            const legacy = safeStorageGet('bens-ppl-targets', null);
+            if (legacy && typeof legacy === 'object') {
+                const map = {};
+                Object.values(legacy).forEach(list => {
+                    if (Array.isArray(list)) {
+                        list.forEach(item => {
+                            if (item && item.name && item.weight !== '' && item.weight !== undefined) map[item.name] = Number(item.weight);
+                        });
+                    }
+                });
+                Object.keys(base).forEach(id => {
+                    const ex = base[id];
+                    for (const lname of (ex.legacyNames || [])) {
+                        if (map[lname] !== undefined && !isNaN(map[lname])) { ex.weight = map[lname]; break; }
+                    }
+                });
+            }
+            return base;
+        };
+
+        class ErrorBoundary extends React.Component {
+            constructor(props) { super(props); this.state = { err: null }; }
+            static getDerivedStateFromError(err) { return { err }; }
+            render() {
+                if (this.state.err) {
+                    return (
+                        <div className="max-w-md mx-auto mt-6 gb-box p-4 text-xs whitespace-pre-wrap">
+                            RENDER ERROR: {String(this.state.err && this.state.err.message || this.state.err)}
+                        </div>
+                    );
+                }
+                return this.props.children;
+            }
+        }
+
+        const playTimerChime = () => {
+            try {
+                if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                const ctx = new AudioCtx();
+                const now = ctx.currentTime;
+                [880, 1174.66].forEach((freq, idx) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'square';
+                    osc.frequency.setValueAtTime(freq, now + idx * 0.16);
+                    gain.gain.setValueAtTime(0.06, now + idx * 0.16);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.22);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + idx * 0.16);
+                    osc.stop(now + idx * 0.16 + 0.24);
+                });
+            } catch (e) {}
+        };
+
+        const formatTime = (s) => {
+            const safe = Math.max(0, Math.ceil(s));
+            const m = Math.floor(safe / 60);
+            const sec = safe % 60;
+            return `${m}:${sec < 10 ? '0' : ''}${sec}`;
+        };
+        const formatRestShort = (s) => (s >= 60 && s % 60 === 0 ? `${s / 60}M` : `${s}S`);
+
+        function App() {
+            const [activeTab, setActiveTab] = useState('Home');
+            const [libraryFilter, setLibraryFilter] = useState('All');
+            const [library, setLibrary] = useState(() => ({ ...buildInitialLibrary(), ...safeStorageGet('bens-workout-library-v1', {}) }));
+            const [logs, setLogs] = useState(() => safeStorageGet('bens-workout-logs-v1', {}));
+            const [history, setHistory] = useState(() => {
+                const h = safeStorageGet('bens-ppl-history', []);
+                return Array.isArray(h) ? h : [];
+            });
+            const [selectedHistoryIds, setSelectedHistoryIds] = useState([]);
+            const [editingHistoryId, setEditingHistoryId] = useState(null);
+            const [editFormData, setEditFormData] = useState({});
+
+            const [timerRemaining, setTimerRemaining] = useState(0);
+            const [timerTotal, setTimerTotal] = useState(0);
+            const [timerEndTime, setTimerEndTime] = useState(null);
+            const [timerRunning, setTimerRunning] = useState(false);
+            const [timerDone, setTimerDone] = useState(false);
+            const [timerLabel, setTimerLabel] = useState('');
+            const chimePlayedRef = useRef(false);
+
+            useEffect(() => { safeStorageSet('bens-workout-library-v1', library); }, [library]);
+            useEffect(() => { safeStorageSet('bens-workout-logs-v1', logs); }, [logs]);
+            useEffect(() => { safeStorageSet('bens-ppl-history', history); }, [history]);
+
+            useEffect(() => {
+                if (!timerRunning || !timerEndTime) return;
+                const tick = () => {
+                    const left = Math.ceil((timerEndTime - Date.now()) / 1000);
+                    if (left <= 0) {
+                        setTimerRemaining(0); setTimerRunning(false); setTimerEndTime(null); setTimerDone(true);
+                        if (!chimePlayedRef.current) { chimePlayedRef.current = true; playTimerChime(); }
+                    } else { setTimerRemaining(left); }
+                };
+                tick();
+                const id = setInterval(tick, 250);
+                return () => clearInterval(id);
+            }, [timerRunning, timerEndTime]);
+
+            const startRestTimer = (seconds, label = '') => {
+                chimePlayedRef.current = false;
+                setTimerTotal(seconds); setTimerRemaining(seconds); setTimerEndTime(Date.now() + seconds * 1000);
+                setTimerRunning(true); setTimerDone(false); setTimerLabel(label);
+            };
+            const togglePauseTimer = () => {
+                if (timerRunning) {
+                    const left = timerEndTime ? Math.max(0, Math.ceil((timerEndTime - Date.now()) / 1000)) : timerRemaining;
+                    setTimerRemaining(left); setTimerRunning(false); setTimerEndTime(null);
+                } else if (timerRemaining > 0) {
+                    setTimerEndTime(Date.now() + timerRemaining * 1000); setTimerRunning(true); setTimerDone(false);
+                }
+            };
+            const adjustTimer = (delta) => {
+                const base = timerRunning && timerEndTime ? Math.max(0, Math.ceil((timerEndTime - Date.now()) / 1000)) : timerRemaining;
+                const next = Math.max(5, base + delta);
+                setTimerRemaining(next); setTimerTotal(p => Math.max(p, next)); setTimerDone(false); chimePlayedRef.current = false;
+                if (timerRunning) setTimerEndTime(Date.now() + next * 1000);
+            };
+            const clearTimer = () => { setTimerRunning(false); setTimerEndTime(null); setTimerRemaining(0); setTimerTotal(0); setTimerDone(false); setTimerLabel(''); };
+
+            const getLogKey = (day, exId) => `${day}::${exId}`;
+            const handleLogChange = (day, exId, field, value) => setLogs(prev => ({ ...prev, [getLogKey(day, exId)]: { ...(prev[getLogKey(day, exId)] || {}), [field]: value } }));
+            const handleLibraryChange = (exId, field, value) => setLibrary(prev => ({ ...prev, [exId]: { ...prev[exId], [field]: value === '' ? '' : Number(value) } }));
+            const applyNewWeightTarget = (exId, newWeight) => setLibrary(prev => ({ ...prev, [exId]: { ...prev[exId], weight: newWeight } }));
+            const updateNumSets = (day, exId, delta, defaultSets) => {
+                const key = getLogKey(day, exId);
+                setLogs(prev => {
+                    const curr = prev[key] || {};
+                    const n = curr.numSets !== undefined ? curr.numSets : (Number(defaultSets) || 1);
+                    return { ...prev, [key]: { ...curr, numSets: Math.max(1, n + delta) } };
+                });
+            };
+            const formatRepRange = (ex) => (ex.minReps === ex.maxReps ? `${ex.maxReps}` : `${ex.minReps}-${ex.maxReps}`);
+            const formatTargetWeight = (ex) => {
+                const w = Number(ex.weight) || 0;
+                if (ex.type === 'reverse') return w === 0 ? 'BW' : `${w} LBS ASSIST`;
+                return w === 0 ? 'BW' : `${w} LBS`;
+            };
+
+            const finishWorkout = () => {
+                const dayTitle = DAY_LABELS[activeTab] || activeTab;
+                if (!window.confirm(`SAVE ${dayTitle.toUpperCase()} TO LOG?`)) return;
+                const exIds = getDayExerciseIds(activeTab);
+                const completedExercises = [];
+                exIds.forEach(exId => {
+                    const ex = library[exId];
+                    if (!ex) return;
+                    const exLogs = logs[getLogKey(activeTab, exId)] || {};
+                    const n = exLogs.numSets !== undefined ? exLogs.numSets : (Number(ex.sets) || 1);
+                    const loggedSets = [];
+                    for (let i = 0; i < n; i++) {
+                        const r = exLogs[`rep_${i}`];
+                        const w = exLogs[`weight_${i}`];
+                        if (r !== undefined && r !== '') {
+                            const numW = Number((w !== undefined && w !== '') ? w : (ex.weight === '' ? 0 : ex.weight)) || 0;
+                            const lbl = ex.type === 'reverse' ? (numW === 0 ? 'BW' : `-${numW}`) : (numW === 0 ? 'BW' : `${numW}`);
+                            loggedSets.push(`${lbl}x${r}`);
+                        }
+                    }
+                    if (loggedSets.length) completedExercises.push({ name: ex.name, weight: Number(ex.weight) || 0, repsAchieved: loggedSets.join(', ') });
+                });
+                if (!completedExercises.length) { alert('NO SETS LOGGED.'); return; }
+                setHistory([{ id: Date.now(), date: new Date().toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }), day: dayTitle, exercises: completedExercises }, ...history]);
+                const nextLogs = { ...logs };
+                exIds.forEach(exId => delete nextLogs[getLogKey(activeTab, exId)]);
+                setLogs(nextLogs); clearTimer(); setActiveTab('History');
+            };
+
+            const renderProgressionStatus = (day, ex) => {
+                const exLogs = logs[getLogKey(day, ex.id)] || {};
+                const targetSets = Number(ex.sets) || 1;
+                const targetWeight = Number(ex.weight) || 0;
+                const minReps = Number(ex.minReps) || 1;
+                const maxReps = Number(ex.maxReps) || minReps;
+                const increment = Number(ex.increment) || 5;
+                const currentNumSets = exLogs.numSets !== undefined ? exLogs.numSets : targetSets;
+                if (currentNumSets < targetSets) return <span>SHORT SETS! HOLD {formatTargetWeight(ex)}</span>;
+                let allMaxMet = true, allMinMet = true, setsLogged = 0;
+                for (let i = 0; i < currentNumSets; i++) {
+                    const repStr = exLogs[`rep_${i}`];
+                    const weightStr = exLogs[`weight_${i}`];
+                    if (repStr === undefined || repStr === '') continue;
+                    const r = parseInt(repStr, 10) || 0;
+                    const w = (weightStr !== undefined && weightStr !== '') ? parseFloat(weightStr) : targetWeight;
+                    const weightMet = ex.type === 'reverse' ? (w <= targetWeight) : (w >= targetWeight);
+                    if (!weightMet || r < maxReps) allMaxMet = false;
+                    if (!weightMet || r < minReps) allMinMet = false;
+                    setsLogged++;
+                }
+                if (!setsLogged) return <span>LOG SETS TO CHECK PROGRESS.</span>;
+                if (setsLogged < targetSets) return <span>FINISH {targetSets} SETS.</span>;
+                if (allMaxMet) {
+                    if (ex.type === 'reverse') {
+                        if (targetWeight <= 0) return <span>BW GOAL REACHED!</span>;
+                        const nextAssist = Math.max(0, targetWeight - increment);
+                        return (<div className="flex flex-wrap items-center justify-between gap-2"><span>READY! ASSIST -{nextAssist} LBS</span><button onClick={() => applyNewWeightTarget(ex.id, nextAssist)} className="gb-btn gb-btn-active px-2 py-1 text-[10px]">▶ APPLY</button></div>);
+                    }
+                    const nextWeight = targetWeight + increment;
+                    return (<div className="flex flex-wrap items-center justify-between gap-2"><span>READY! BUMP TO {nextWeight} LBS ▼</span><button onClick={() => applyNewWeightTarget(ex.id, nextWeight)} className="gb-btn gb-btn-active px-2 py-1 text-[10px]">▶ APPLY</button></div>);
+                }
+                if (allMinMet && minReps !== maxReps) return <span>HOLD {formatTargetWeight(ex)}. PUSH FOR {maxReps}.</span>;
+                return <span>HOLD {formatTargetWeight(ex)} NEXT SESSION.</span>;
+            };
+
+            const toggleSelectAllHistory = () => setSelectedHistoryIds(selectedHistoryIds.length === history.length ? [] : history.map(h => h.id));
+            const toggleHistorySelection = (id) => setSelectedHistoryIds(selectedHistoryIds.includes(id) ? selectedHistoryIds.filter(x => x !== id) : [...selectedHistoryIds, id]);
+            const deleteSelectedHistory = () => {
+                if (window.confirm(`DELETE ${selectedHistoryIds.length} ENTRY?`)) { setHistory(history.filter(h => !selectedHistoryIds.includes(h.id))); setSelectedHistoryIds([]); }
+            };
+            const exportSelectedHistory = () => {
+                const toExport = history.filter(h => selectedHistoryIds.includes(h.id));
+                let csv = 'Date,Day,Exercise,TargetWeight(lbs),SetsAchieved\n';
+                toExport.forEach(entry => entry.exercises.forEach(ex => { csv += `"${entry.date}","${entry.day}","${ex.name}","${ex.weight}","${ex.repsAchieved}"\n`; }));
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a'); a.href = url; a.download = 'bens_workout_tracker.csv'; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            };
+            const startEdit = (entry) => { setEditingHistoryId(entry.id); setEditFormData(JSON.parse(JSON.stringify(entry))); };
+            const saveEdit = () => { setHistory(history.map(h => h.id === editingHistoryId ? editFormData : h)); setEditingHistoryId(null); };
+            const resetLibraryDefaults = () => { if (window.confirm('RESET LIBRARY DEFAULTS? LOGS STAY.')) setLibrary(JSON.parse(JSON.stringify(DEFAULT_LIBRARY))); };
+
+            const renderHomeView = () => {
+                const lastWorkout = history[0] || null;
+                return (
+                    <div className="space-y-4">
+                        <div className="gb-box p-4"><div className="text-sm font-bold uppercase">HELLO, BEN!</div><div className="text-[11px] mt-1" style={{ color: 'var(--gb-muted)' }}>U/L/FB · STRAIGHT SETS · 3 DAYS/WK</div></div>
+                        <div className="gb-box p-4">
+                            <div className="text-[11px] font-bold uppercase mb-3">QUICK START</div>
+                            <div className="grid grid-cols-3 gap-2">
+                                <button onClick={() => setActiveTab('Upper')} className="gb-btn py-2.5 text-xs font-bold">▶ UPPER</button>
+                                <button onClick={() => setActiveTab('Lower')} className="gb-btn py-2.5 text-xs font-bold">▶ LOWER</button>
+                                <button onClick={() => setActiveTab('Full')} className="gb-btn py-2.5 text-xs font-bold">▶ FULL</button>
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="gb-box p-3 text-center"><div className="text-2xl font-bold">{history.length}</div><div className="text-[10px] mt-1" style={{ color: 'var(--gb-muted)' }}>SAVED RUNS</div></div>
+                            <div className="gb-box p-3 text-center"><div className="text-sm font-bold truncate">{lastWorkout ? lastWorkout.day.toUpperCase() : 'NONE'}</div><div className="text-[10px] mt-1" style={{ color: 'var(--gb-muted)' }}>LAST SESSION</div></div>
+                        </div>
+                        <div className="gb-box p-4">
+                            <div className="text-[11px] font-bold uppercase mb-2">LAST LOG</div>
+                            {lastWorkout ? (
+                                <div className="space-y-1.5 text-[11px]">
+                                    <div className="flex justify-between pb-1.5 border-b-2" style={{ borderColor: 'var(--gb-ink)' }}><span>{lastWorkout.day.toUpperCase()}</span><span>{lastWorkout.date}</span></div>
+                                    {lastWorkout.exercises.slice(0, 4).map((ex, i) => (<div key={i} className="flex justify-between gap-2"><span className="truncate">{ex.name}</span><span className="whitespace-nowrap">[{ex.repsAchieved}]</span></div>))}
+                                </div>
+                            ) : (<div className="text-xs py-2" style={{ color: 'var(--gb-muted)' }}>NO LOGS YET.</div>)}
+                        </div>
+                    </div>
+                );
+            };
+
+            const renderExerciseBlock = (day, exId, label, isInsideSuperset = false) => {
+                const ex = library[exId];
+                if (!ex) return null;
+                const exLogs = logs[getLogKey(day, exId)] || {};
+                const defaultSets = Number(ex.sets) || 1;
+                const currentNumSets = exLogs.numSets !== undefined ? exLogs.numSets : defaultSets;
+                return (
+                    <div key={`${day}-${exId}`} className={isInsideSuperset ? 'p-3 border-2' : 'gb-box p-4'} style={isInsideSuperset ? { backgroundColor: 'var(--gb-bg)', borderColor: 'var(--gb-ink)' } : undefined}>
+                        <div className="flex justify-between items-start gap-2 mb-2">
+                            <div className="min-w-0">
+                                <div className="text-sm font-bold leading-snug">{label}. {ex.name.toUpperCase()}</div>
+                                <div className="text-[11px] mt-0.5" style={{ color: 'var(--gb-muted)' }}>TARGET: {formatTargetWeight(ex)} · {ex.sets}x{formatRepRange(ex)}</div>
+                            </div>
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                                {!isInsideSuperset && (<button onClick={() => startRestTimer(ex.rest || 90, ex.name)} className="gb-btn px-1.5 py-0.5 text-[10px] font-bold">{formatRestShort(ex.rest || 90)}</button>)}
+                                <span className="px-1.5 py-0.5 text-[10px] font-bold border-2" style={{ borderColor: 'var(--gb-ink)' }}>{ex.type === 'reverse' ? 'ASSIST' : ex.type.toUpperCase()}</span>
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-12 text-[10px] font-bold mb-1.5"><span className="col-span-1"></span><span className="col-span-5 text-center">{ex.type === 'reverse' ? 'ASSIST' : 'WEIGHT'}</span><span className="col-span-1"></span><span className="col-span-5 text-center">REPS</span></div>
+                        <div className="space-y-2">
+                            {Array.from({ length: currentNumSets }).map((_, setIdx) => (
+                                <div key={setIdx} className="grid grid-cols-12 items-center gap-1">
+                                    <span className="col-span-1 text-[11px] font-bold">S{setIdx + 1}</span>
+                                    <input type="number" inputMode="decimal" placeholder={String(ex.weight === '' ? 0 : ex.weight)} className="col-span-5 min-w-0 gb-input py-1.5 px-1 text-center text-xs font-bold" value={exLogs[`weight_${setIdx}`] ?? ''} onChange={(e) => handleLogChange(day, exId, `weight_${setIdx}`, e.target.value)} />
+                                    <span className="col-span-1 text-center text-xs font-bold">x</span>
+                                    <input type="number" inputMode="numeric" placeholder={formatRepRange(ex)} className="col-span-5 min-w-0 gb-input py-1.5 px-1 text-center text-xs font-bold" value={exLogs[`rep_${setIdx}`] ?? ''} onChange={(e) => handleLogChange(day, exId, `rep_${setIdx}`, e.target.value)} />
+                                </div>
+                            ))}
+                        </div>
+                        <div className="flex justify-between gap-2 mt-3">
+                            <button onClick={() => updateNumSets(day, exId, -1, defaultSets)} className="gb-btn px-2.5 py-1 text-[10px] font-bold">- SET</button>
+                            <button onClick={() => updateNumSets(day, exId, 1, defaultSets)} className="gb-btn px-2.5 py-1 text-[10px] font-bold">+ SET</button>
+                        </div>
+                        <div className="mt-3 p-2.5 text-[11px] font-bold border-2" style={{ backgroundColor: 'var(--gb-bg)', borderColor: 'var(--gb-ink)' }}>{renderProgressionStatus(day, ex)}</div>
+                    </div>
+                );
+            };
+
+            const renderWorkoutView = () => (
+                <div className="space-y-4">
+                    <div className="flex justify-between items-center text-xs font-bold px-1"><span>{DAY_LABELS[activeTab].toUpperCase()}</span><span>{getDayExerciseIds(activeTab).length} LIFTS</span></div>
+                    {(DAY_WORKOUTS[activeTab] || []).map((slot, idx) => slot.superset ? (
+                        <div key={`ss-${idx}`} className="gb-box p-3 space-y-2.5">
+                            <div className="flex justify-between items-center text-[10px] font-bold"><span>▶ SUPERSET PAIR</span><button onClick={() => startRestTimer(slot.rest || 120, 'Leg Press + Calves')} className="gb-btn px-2 py-0.5">REST {formatRestShort(slot.rest || 120)}</button></div>
+                            {slot.items.map(item => renderExerciseBlock(activeTab, item.id, item.label, true))}
+                        </div>
+                    ) : renderExerciseBlock(activeTab, slot.id, slot.label, false))}
+                    <button onClick={finishWorkout} className="gb-btn gb-btn-active w-full py-3.5 text-sm font-bold">▶ SAVE {DAY_LABELS[activeTab].toUpperCase()}</button>
+                </div>
+            );
+
+            const renderLibraryView = () => {
+                const groupsToShow = libraryFilter === 'All' ? MUSCLE_GROUPS : [libraryFilter];
+                return (
+                    <div className="space-y-4">
+                        <div className="flex overflow-x-auto hide-scrollbar gap-1.5 pb-1">
+                            {['All', ...MUSCLE_GROUPS].map(g => (
+                                <button key={g} onClick={() => setLibraryFilter(g)} className={`flex-none px-2.5 py-1.5 text-[10px] font-bold ${libraryFilter === g ? 'gb-btn gb-btn-active' : 'gb-btn'}`}>{g.toUpperCase()}</button>
+                            ))}
+                        </div>
+                        {groupsToShow.map(muscle => {
+                            const exercises = Object.values(library).filter(ex => ex.muscle === muscle);
+                            if (!exercises.length) return null;
+                            return (
+                                <div key={muscle} className="gb-box p-3.5 space-y-2.5">
+                                    <div className="text-xs font-bold pb-1 border-b-2" style={{ borderColor: 'var(--gb-ink)' }}>{muscle.toUpperCase()}</div>
+                                    {exercises.map(ex => (
+                                        <div key={ex.id} className="p-2.5 border-2" style={{ backgroundColor: 'var(--gb-bg)', borderColor: 'var(--gb-ink)' }}>
+                                            <div className="flex justify-between items-center gap-2 mb-2">
+                                                <div className="min-w-0"><div className="text-xs font-bold truncate">{ex.name.toUpperCase()}</div><div className="text-[9px]" style={{ color: 'var(--gb-muted)' }}>{getDaysForExercise(ex.id).join(' · ')}</div></div>
+                                                <span className="text-[9px] font-bold px-1.5 py-0.5 border" style={{ borderColor: 'var(--gb-ink)' }}>{ex.type === 'reverse' ? 'ASSIST' : ex.type.toUpperCase()}</span>
+                                            </div>
+                                            <div className="grid grid-cols-4 gap-1.5">
+                                                {[['weight', ex.type === 'reverse' ? 'ASST' : 'LBS'], ['sets', 'SETS'], ['minReps', 'MIN'], ['maxReps', 'MAX']].map(([field, lbl]) => (
+                                                    <div key={field}><label className="block text-[9px] text-center font-bold mb-0.5">{lbl}</label><input type="number" inputMode="decimal" className="w-full min-w-0 gb-input py-1 text-center text-xs font-bold" value={ex[field] === '' ? '' : ex[field]} onChange={(e) => handleLibraryChange(ex.id, field, e.target.value)} /></div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            );
+                        })}
+                        <button onClick={resetLibraryDefaults} className="gb-btn w-full py-2.5 text-xs font-bold">RESET LIBRARY DEFAULTS</button>
+                    </div>
+                );
+            };
+
+            const renderHistoryView = () => (
+                <div className="space-y-3">
+                    {history.length > 0 && (
+                        <div className="gb-box p-3 flex justify-between items-center gap-2">
+                            <label className="flex items-center gap-2 text-xs font-bold"><input type="checkbox" checked={selectedHistoryIds.length === history.length} onChange={toggleSelectAllHistory} /><span>ALL</span></label>
+                            {selectedHistoryIds.length > 0 && (<div className="flex gap-1.5"><button onClick={exportSelectedHistory} className="gb-btn px-2 py-1 text-[10px] font-bold">CSV</button><button onClick={deleteSelectedHistory} className="gb-btn px-2 py-1 text-[10px] font-bold">DEL</button></div>)}
+                        </div>
+                    )}
+                    {!history.length ? (<div className="gb-box p-6 text-center text-xs">NO SAVED WORKOUTS.</div>) : history.map(entry => {
+                        const isEditing = editingHistoryId === entry.id;
+                        const isSelected = selectedHistoryIds.includes(entry.id);
+                        if (isEditing) {
+                            return (
+                                <div key={entry.id} className="gb-box p-3.5 space-y-2">
+                                    <div className="flex justify-between items-center gap-2"><input type="text" className="gb-input p-1 text-xs font-bold w-28" value={editFormData.date} onChange={(e) => setEditFormData(p => ({ ...p, date: e.target.value }))} /><span className="text-xs font-bold">{editFormData.day.toUpperCase()}</span></div>
+                                    {editFormData.exercises.map((ex, i) => (
+                                        <div key={i} className="flex gap-2 items-center text-[11px]"><span className="w-5/12 truncate font-bold">{ex.name}</span><input type="text" className="w-7/12 min-w-0 gb-input p-1 text-center font-bold" value={ex.repsAchieved} onChange={(e) => { const next = JSON.parse(JSON.stringify(editFormData)); next.exercises[i].repsAchieved = e.target.value; setEditFormData(next); }} /></div>
+                                    ))}
+                                    <div className="flex justify-end gap-2 pt-1"><button onClick={() => setEditingHistoryId(null)} className="gb-btn px-2.5 py-1 text-[10px] font-bold">CANCEL</button><button onClick={saveEdit} className="gb-btn gb-btn-active px-2.5 py-1 text-[10px] font-bold">SAVE</button></div>
+                                </div>
+                            );
+                        }
+                        return (
+                            <div key={entry.id} className="gb-box p-3.5 space-y-2">
+                                <div className="flex items-center gap-2 pb-1.5 border-b-2" style={{ borderColor: 'var(--gb-ink)' }}><input type="checkbox" checked={isSelected} onChange={() => toggleHistorySelection(entry.id)} /><div className="flex-1 flex justify-between items-center text-xs font-bold"><span>{entry.day.toUpperCase()}</span><span>{entry.date}</span></div></div>
+                                {entry.exercises.map((ex, i) => (<div key={i} className="flex justify-between gap-2 text-[11px]"><span className="truncate font-bold">{ex.name}</span><span className="whitespace-nowrap">[{ex.repsAchieved}]</span></div>))}
+                                <button onClick={() => startEdit(entry)} className="gb-btn w-full py-1.5 text-[10px] font-bold">EDIT</button>
+                            </div>
+                        );
+                    })}
+                </div>
+            );
+
+            const isWorkoutTab = DAY_KEYS.includes(activeTab);
+            const showTimerDock = isWorkoutTab || timerRunning || timerRemaining > 0 || timerDone;
+            const progressPct = timerTotal > 0 ? Math.min(100, Math.max(0, (timerRemaining / timerTotal) * 100)) : 0;
+
+            return (
+                <div className={`max-w-md mx-auto p-3 w-full overflow-x-hidden ${showTimerDock ? 'pb-28' : 'pb-10'}`}>
+                    <div className="gb-box py-2.5 px-3 mb-3 text-center"><h1 className="text-sm sm:text-base font-bold tracking-tight">BEN&apos;S WORKOUT TRACKER</h1></div>
+                    <div className="gb-box p-1.5 mb-4 flex gap-1 overflow-x-auto hide-scrollbar">
+                        {[['Home', 'HOME'], ['Upper', 'UPR'], ['Lower', 'LWR'], ['Full', 'FULL'], ['Library', 'LIB'], ['History', 'LOG']].map(([key, label]) => (
+                            <button key={key} onClick={() => setActiveTab(key)} className={`flex-1 min-w-0 py-1.5 px-1 text-[10px] font-bold whitespace-nowrap ${activeTab === key ? 'gb-btn gb-btn-active' : 'hover:bg-black/5'}`}>{activeTab === key ? `▶${label}` : label}</button>
+                        ))}
+                    </div>
+                    {activeTab === 'Home' ? renderHomeView() : activeTab === 'History' ? renderHistoryView() : activeTab === 'Library' ? renderLibraryView() : renderWorkoutView()}
+                    {showTimerDock && (
+                        <div className="fixed bottom-0 left-0 right-0 z-40 px-3 pb-3 pt-1 pointer-events-none">
+                            <div className="max-w-md mx-auto gb-box p-2.5 pointer-events-auto">
+                                {(timerRunning || timerRemaining > 0 || timerDone) ? (
+                                    <div>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div className="min-w-0"><div className="text-sm font-bold">{timerDone ? 'REST DONE! ▼' : `REST ${formatTime(timerRemaining)}`}</div>{timerLabel && <div className="text-[9px] truncate" style={{ color: 'var(--gb-muted)' }}>{timerLabel}</div>}</div>
+                                            <div className="flex gap-1 flex-shrink-0">
+                                                {!timerDone && (<><button onClick={() => adjustTimer(-15)} className="gb-btn px-1.5 py-1 text-[10px] font-bold">-15S</button><button onClick={() => adjustTimer(15)} className="gb-btn px-1.5 py-1 text-[10px] font-bold">+15S</button><button onClick={togglePauseTimer} className="gb-btn px-2 py-1 text-[10px] font-bold">{timerRunning ? 'PAUSE' : 'GO'}</button></>)}
+                                                <button onClick={clearTimer} className="gb-btn px-2 py-1 text-[10px] font-bold">{timerDone ? 'OK' : 'CLR'}</button>
+                                            </div>
+                                        </div>
+                                        {!timerDone && timerTotal > 0 && (<div className="mt-2 flex items-center gap-1.5"><span className="text-[9px] font-bold">HP</span><div className="flex-1 h-2.5 border-2 p-0.5" style={{ borderColor: 'var(--gb-ink)', backgroundColor: 'var(--gb-bg)' }}><div className="h-full transition-all duration-300" style={{ width: `${progressPct}%`, backgroundColor: 'var(--gb-hp)' }}></div></div></div>)}
+                                    </div>
+                                ) : (
+                                    <div className="flex items-center justify-between gap-1.5"><span className="text-[10px] font-bold">REST</span><div className="flex gap-1">{[60, 90, 120, 180].map(sec => (<button key={sec} onClick={() => startRestTimer(sec, 'QUICK REST')} className="gb-btn px-2 py-1 text-[10px] font-bold">{formatRestShort(sec)}</button>))}</div></div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<ErrorBoundary><App /></ErrorBoundary>);
+    </script>
+</body>
+</html>
