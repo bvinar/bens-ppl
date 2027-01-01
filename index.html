@@ -202,9 +202,9 @@
             vbar_pushdowns: { id: 'vbar_pushdowns', name: 'V-Bar Tricep Pushdowns', muscle: 'Triceps', weight: 30, sets: 3, minReps: 10, maxReps: 15, increment: 5, type: 'double', rest: 60, legacyNames: ['V-Bar Tricep Pushdowns', 'Tricep Rope Pushdowns'] },
             hack_squat: { id: 'hack_squat', name: 'Machine Hack Squat', muscle: 'Legs', weight: 135, sets: 3, minReps: 6, maxReps: 8, increment: 10, type: 'linear', rest: 180, legacyNames: ['Machine Hack Squat'] },
             leg_press: { id: 'leg_press', name: '45° Leg Press', muscle: 'Legs', weight: 180, sets: 3, minReps: 8, maxReps: 12, increment: 10, type: 'double', rest: 120, legacyNames: ['45° Leg Press'] },
-            leg_press_calves: { id: 'leg_press_calves', name: 'Leg Press Calf Raises', muscle: 'Legs', weight: 135, sets: 3, minReps: 12, maxReps: 15, increment: 10, type: 'double', rest: 120, legacyNames: ['Leg Press Calf Raises', 'Standing Calf Raises'] },
-            back_extensions: { id: 'back_extensions', name: '45° Back Extensions', muscle: 'Legs', weight: 0, sets: 4, minReps: 10, maxReps: 12, increment: 5, type: 'double', rest: 90, legacyNames: ['45° Back Extensions'] },
+            hip_abductor: { id: 'hip_abductor', name: 'Machine Hip Abductor', muscle: 'Legs', weight: 110, sets: 4, minReps: 12, maxReps: 15, increment: 10, type: 'double', rest: 60, legacyNames: [] },
             seated_leg_curl: { id: 'seated_leg_curl', name: 'Seated Leg Curl', muscle: 'Legs', weight: 75, sets: 4, minReps: 10, maxReps: 15, increment: 5, type: 'double', rest: 60, legacyNames: ['Seated Leg Curl'] },
+            standing_calf_raises: { id: 'standing_calf_raises', name: 'Standing Calf Raises', muscle: 'Legs', weight: 80, sets: 3, minReps: 12, maxReps: 15, increment: 10, type: 'double', rest: 60, legacyNames: [] },
             leg_extensions: { id: 'leg_extensions', name: 'Leg Extensions', muscle: 'Legs', weight: 70, sets: 3, minReps: 12, maxReps: 15, increment: 5, type: 'double', rest: 60, legacyNames: ['Leg Extensions'] }
         };
 
@@ -221,9 +221,10 @@
             ],
             Lower: [
                 { id: 'hack_squat', label: '1' },
-                { superset: true, rest: 120, items: [{ id: 'leg_press', label: '2A' }, { id: 'leg_press_calves', label: '2B' }] },
-                { id: 'back_extensions', label: '3' },
-                { id: 'seated_leg_curl', label: '4' }
+                { id: 'leg_press', label: '2' },
+                { id: 'hip_abductor', label: '3' },
+                { id: 'seated_leg_curl', label: '4' },
+                { id: 'standing_calf_raises', label: '5' }
             ],
             Full: [
                 { id: 'deadlift', label: '1' },
@@ -236,12 +237,7 @@
             ]
         };
 
-        const getDayExerciseIds = (day) => {
-            const ids = [];
-            (DAY_WORKOUTS[day] || []).forEach(slot => slot.superset ? slot.items.forEach(i => ids.push(i.id)) : ids.push(slot.id));
-            return ids;
-        };
-
+        const getDayExerciseIds = (day) => (DAY_WORKOUTS[day] || []).map(slot => slot.id);
         const getDaysForExercise = (exId) => DAY_KEYS.filter(d => getDayExerciseIds(d).includes(exId)).map(d => DAY_SHORT[d]);
 
         const buildInitialLibrary = () => {
@@ -264,6 +260,18 @@
                 });
             }
             return base;
+        };
+
+        const loadLibrary = () => {
+            const initial = buildInitialLibrary();
+            const saved = safeStorageGet('bens-workout-library-v1', {});
+            const merged = { ...initial };
+            Object.keys(initial).forEach(id => {
+                if (saved && saved[id]) {
+                    merged[id] = { ...initial[id], ...saved[id] };
+                }
+            });
+            return merged;
         };
 
         class ErrorBoundary extends React.Component {
@@ -314,7 +322,7 @@
         function App() {
             const [activeTab, setActiveTab] = useState('Home');
             const [libraryFilter, setLibraryFilter] = useState('All');
-            const [library, setLibrary] = useState(() => ({ ...buildInitialLibrary(), ...safeStorageGet('bens-workout-library-v1', {}) }));
+            const [library, setLibrary] = useState(() => loadLibrary());
             const [logs, setLogs] = useState(() => safeStorageGet('bens-workout-logs-v1', {}));
             const [history, setHistory] = useState(() => {
                 const h = safeStorageGet('bens-ppl-history', []);
@@ -502,21 +510,21 @@
                 );
             };
 
-            const renderExerciseBlock = (day, exId, label, isInsideSuperset = false) => {
+            const renderExerciseBlock = (day, exId, label) => {
                 const ex = library[exId];
                 if (!ex) return null;
                 const exLogs = logs[getLogKey(day, exId)] || {};
                 const defaultSets = Number(ex.sets) || 1;
                 const currentNumSets = exLogs.numSets !== undefined ? exLogs.numSets : defaultSets;
                 return (
-                    <div key={`${day}-${exId}`} className={isInsideSuperset ? 'p-3 border-2' : 'gb-box p-4'} style={isInsideSuperset ? { backgroundColor: 'var(--gb-bg)', borderColor: 'var(--gb-ink)' } : undefined}>
+                    <div key={`${day}-${exId}`} className="gb-box p-4">
                         <div className="flex justify-between items-start gap-2 mb-2">
                             <div className="min-w-0">
                                 <div className="text-sm font-bold leading-snug">{label}. {ex.name.toUpperCase()}</div>
                                 <div className="text-[11px] mt-0.5" style={{ color: 'var(--gb-muted)' }}>TARGET: {formatTargetWeight(ex)} · {ex.sets}x{formatRepRange(ex)}</div>
                             </div>
                             <div className="flex items-center gap-1 flex-shrink-0">
-                                {!isInsideSuperset && (<button onClick={() => startRestTimer(ex.rest || 90, ex.name)} className="gb-btn px-1.5 py-0.5 text-[10px] font-bold">{formatRestShort(ex.rest || 90)}</button>)}
+                                <button onClick={() => startRestTimer(ex.rest || 90, ex.name)} className="gb-btn px-1.5 py-0.5 text-[10px] font-bold">{formatRestShort(ex.rest || 90)}</button>
                                 <span className="px-1.5 py-0.5 text-[10px] font-bold border-2" style={{ borderColor: 'var(--gb-ink)' }}>{ex.type === 'reverse' ? 'ASSIST' : ex.type.toUpperCase()}</span>
                             </div>
                         </div>
@@ -543,12 +551,7 @@
             const renderWorkoutView = () => (
                 <div className="space-y-4">
                     <div className="flex justify-between items-center text-xs font-bold px-1"><span>{DAY_LABELS[activeTab].toUpperCase()}</span><span>{getDayExerciseIds(activeTab).length} LIFTS</span></div>
-                    {(DAY_WORKOUTS[activeTab] || []).map((slot, idx) => slot.superset ? (
-                        <div key={`ss-${idx}`} className="gb-box p-3 space-y-2.5">
-                            <div className="flex justify-between items-center text-[10px] font-bold"><span>▶ SUPERSET PAIR</span><button onClick={() => startRestTimer(slot.rest || 120, 'Leg Press + Calves')} className="gb-btn px-2 py-0.5">REST {formatRestShort(slot.rest || 120)}</button></div>
-                            {slot.items.map(item => renderExerciseBlock(activeTab, item.id, item.label, true))}
-                        </div>
-                    ) : renderExerciseBlock(activeTab, slot.id, slot.label, false))}
+                    {(DAY_WORKOUTS[activeTab] || []).map(slot => renderExerciseBlock(activeTab, slot.id, slot.label))}
                     <button onClick={finishWorkout} className="gb-btn gb-btn-active w-full py-3.5 text-sm font-bold">▶ SAVE {DAY_LABELS[activeTab].toUpperCase()}</button>
                 </div>
             );
